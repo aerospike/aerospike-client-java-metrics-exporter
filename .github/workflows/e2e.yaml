@@ -3,6 +3,7 @@ name: E2E
 on:
   push:
     branches: ["**"]
+  pull_request:
   schedule:
     - cron: 30 2 * * * # 08:00 IST
   workflow_dispatch:
@@ -21,8 +22,50 @@ env:
   CLIENT_BRANCH: CLIENT-OM-330-client-metrics
 
 jobs:
+  decide:
+    name: Decide whether to run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@ab7a9404c0f3da075243ca237b5fac12c98deaa5 # v2.19.3
+        with:
+          egress-policy: audit
+
+      - name: Skip duplicate push E2E when a PR is open
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "push" ]]; then
+            echo "Running E2E for ${GITHUB_EVENT_NAME} event"
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_REF}" == "refs/heads/stage" ]]; then
+            echo "Running E2E for protected branch ${GITHUB_REF_NAME}"
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          count=$(gh pr list --repo "${GITHUB_REPOSITORY}" \
+            --head "${GITHUB_REF_NAME}" --state open --json number --jq 'length')
+          if [[ "${count}" -gt 0 ]]; then
+            echo "Open PR exists for ${GITHUB_REF_NAME}; skipping duplicate push E2E. The pull_request run performs the checks."
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "No open PR exists for ${GITHUB_REF_NAME}; running push E2E."
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          fi
+
   example-stack:
     name: Example stack
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -61,7 +104,8 @@ jobs:
 
   client-canary:
     name: Newest client commit
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: decide
+    if: needs.decide.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:

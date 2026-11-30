@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: ["**"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -17,8 +18,50 @@ env:
   CLIENT_REF: d1105aaed81e3c82a7bd5cb0f0fb4f352cd576c0
 
 jobs:
+  decide:
+    name: Decide whether to run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@ab7a9404c0f3da075243ca237b5fac12c98deaa5 # v2.19.3
+        with:
+          egress-policy: audit
+
+      - name: Skip duplicate push CI when a PR is open
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "push" ]]; then
+            echo "Running CI for ${GITHUB_EVENT_NAME} event"
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_REF}" == "refs/heads/stage" ]]; then
+            echo "Running CI for protected branch ${GITHUB_REF_NAME}"
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          count=$(gh pr list --repo "${GITHUB_REPOSITORY}" \
+            --head "${GITHUB_REF_NAME}" --state open --json number --jq 'length')
+          if [[ "${count}" -gt 0 ]]; then
+            echo "Open PR exists for ${GITHUB_REF_NAME}; skipping duplicate push CI. The pull_request run performs the checks."
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "No open PR exists for ${GITHUB_REF_NAME}; running push CI."
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          fi
+
   build-and-test:
     name: Build and test (Java ${{ matrix.java }})
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
