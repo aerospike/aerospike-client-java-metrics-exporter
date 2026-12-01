@@ -19,6 +19,8 @@ env:
 
 # TODO(OM-366): Re-enable duplicate push suppression after the CI and E2E workflows
 # exist on the PR base branch, so pull_request runs can safely replace duplicate push runs.
+# TODO(OM-366): After these workflows reach their target branches, validate a natural
+# main/stage push and an internal PR whose base contains the CI and E2E workflows.
 jobs:
   build-and-test:
     name: Build and test (Java ${{ matrix.java }})
