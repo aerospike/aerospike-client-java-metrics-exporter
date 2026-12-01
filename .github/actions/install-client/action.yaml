@@ -3,6 +3,10 @@ description: >-
   Build the Aerospike Java client from a pinned commit, install it into the
   local Maven repository, and check that it provides the metrics exporter API.
 
+# TODO(client metrics release): Delete this temporary action once an official
+# aerospike-client-jdk21 release contains the metrics exporter API and all
+# workflows resolve that released dependency directly from Maven.
+
 inputs:
   ref:
     description: Commit or branch of aerospike/aerospike-client-java to build

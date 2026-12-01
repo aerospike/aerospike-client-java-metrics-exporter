@@ -6,6 +6,11 @@ name: CI/CD (artifacts)
 # Nothing is published on pushes or pull requests; ci.yaml builds and tests those.
 # An engineer promotes DEV to TEST, then TEST to STAGE, with promote-release-bundle.yaml.
 # A product manager promotes STAGE to PROD in the JFrog UI. The repo token cannot do that.
+#
+# TODO(release versioning): The direct model consumes VERSION as soon as its immutable bundle is
+# created. If internal validation rejects it, do not promote it to PROD; fix forward with the next
+# version. Keep this simple model for now, but reconsider connector-style X.Y.Z-N candidates if the
+# team later requires contiguous public versions or formal repeated release candidates.
 
 on:
   workflow_dispatch:
@@ -24,8 +29,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # CLIENT-OM-330-client-metrics, the same pin as ci.yaml and e2e.yaml. Clear it once a released
-  # client has the metrics exporter API; releases refuse to build while it is set.
+  # Temporary: CLIENT-OM-330-client-metrics, the same pin as ci.yaml and e2e.yaml.
+  # TODO(client metrics release): Once an official aerospike-client-jdk21 release contains
+  # IMetricsExporter, MetricsSnapshot and MetricsPolicy.addExporter, update the client version in
+  # the module POMs, clear CLIENT_REF, and remove temporary client build/install support that is no
+  # longer used. Releases intentionally refuse to build while this pin is set.
   CLIENT_REF: d1105aaed81e3c82a7bd5cb0f0fb4f352cd576c0
 
 jobs:

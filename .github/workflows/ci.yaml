@@ -14,7 +14,11 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/stage' }}
 
 env:
-  # CLIENT-OM-330-client-metrics. No published client has the metrics exporter API yet.
+  # Temporary: CLIENT-OM-330-client-metrics. No published client has the metrics exporter API yet.
+  # TODO(client metrics release): Once an official aerospike-client-jdk21 release contains
+  # IMetricsExporter, MetricsSnapshot and MetricsPolicy.addExporter, update the client version
+  # in the module POMs and remove CLIENT_REF and the install-client step. Delete the local
+  # install-client action too if no workflow still uses it.
   CLIENT_REF: d1105aaed81e3c82a7bd5cb0f0fb4f352cd576c0
 
 # TODO(OM-366): Re-enable duplicate push suppression after the CI and E2E workflows

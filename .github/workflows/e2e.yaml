@@ -17,7 +17,11 @@ concurrency:
 
 env:
   JAVA_VERSION: "21"
-  # CLIENT-OM-330-client-metrics. No published client has the metrics exporter API yet.
+  # Temporary: CLIENT-OM-330-client-metrics. No published client has the metrics exporter API yet.
+  # TODO(client metrics release): Once an official aerospike-client-jdk21 release contains
+  # IMetricsExporter, MetricsSnapshot and MetricsPolicy.addExporter, update the client version
+  # in the module POMs; remove CLIENT_REF, CLIENT_BRANCH, the install-client steps and the
+  # client-canary job; then run the full CI and example-stack E2E suites against that release.
   CLIENT_REF: d1105aaed81e3c82a7bd5cb0f0fb4f352cd576c0
   CLIENT_BRANCH: CLIENT-OM-330-client-metrics
 

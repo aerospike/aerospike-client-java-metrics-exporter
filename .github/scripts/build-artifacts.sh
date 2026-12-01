@@ -8,6 +8,10 @@
 #   CLIENT_REF  Optional. aerospike-client-java commit to build and compile against.
 #               When unset, the released client named in otel/pom.xml is used.
 #
+# TODO(client metrics release): Once an official aerospike-client-jdk21 release
+# contains the metrics exporter API, remove CLIENT_REF and this temporary client
+# source build path after the module POMs use that released version.
+#
 # The script rewrites the version in each published module's POM, so run it on a
 # throwaway checkout. Artifacts are written to dist/.
 set -euo pipefail
