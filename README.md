@@ -15,22 +15,7 @@ core Aerospike client and is not the server-side
 - `prometheus`: stable client_java reader and optional HTTP/TLS server,
   published as `aerospike-client-metrics-prometheus`.
 - `examples`: customer-owned OTLP/Prometheus pipeline and Grafana
-  demonstration. It is temporarily excluded from the JDK8 reactor until the
-  client supplies the custom-exporter policy hooks.
-- `build-support/client-contract-jdk8-stub`: temporary, non-deployable Java 8
-  compile/test copy of the client-owned snapshot contract.
-
-### Temporary JDK8 contract status
-
-This branch targets Java 8 source and bytecode, but must not be released while
-the contract stub exists. The stub supports exporter compilation and tests
-only; the current `aerospike-client-jdk8:10.5.0` cannot create
-`MetricsSnapshot` or invoke `IMetricsExporter`.
-
-TODO(OM-386): when the official JDK8 client publishes the contract, delete the
-stub module, use the client-owned types, restore the active example and all
-client-backed integration tests, and run the complete end-to-end suite before
-release.
+  demonstration.
 
 ## Dependencies
 
@@ -374,19 +359,13 @@ The project requires Java 8.
 mvn verify
 ```
 
-Applicable integration tests are tagged and disabled by default:
+Integration tests are tagged and disabled by default:
 
 ```bash
 mvn -Pintegration-tests verify
 ```
 
-The client-backed integration tests are temporarily excluded from test
-compilation because `aerospike-client-jdk8:10.5.0` does not yet contain the
-snapshot/exporter contract or custom `MetricsPolicy` hooks. Independent
-Prometheus HTTP, lifecycle, conversion, TLS, and mTLS integration tests remain
-active.
-
-Once restored, the client-backed tests use `AEROSPIKE_HOST`,
+The client-backed tests use `AEROSPIKE_HOST`,
 `AEROSPIKE_PORT`, `AEROSPIKE_NAMESPACE`,
 `AEROSPIKE_USER`, `AEROSPIKE_PASSWORD`, `AEROSPIKE_AUTH_MODE`, and
 `AEROSPIKE_TLS_ENABLED`. Most tests expect that Aerospike server to be

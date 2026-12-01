@@ -24,11 +24,6 @@
       <artifactId>aerospike-client-jdk8</artifactId>
     </dependency>
     <dependency>
-      <groupId>com.aerospike</groupId>
-      <artifactId>aerospike-client-metrics-jdk8-contract-stub</artifactId>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
       <groupId>io.opentelemetry</groupId>
       <artifactId>opentelemetry-sdk-metrics</artifactId>
     </dependency>

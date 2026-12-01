@@ -20,16 +20,28 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.aerospike.client.AerospikeClient;
+import com.aerospike.client.Bin;
+import com.aerospike.client.Host;
+import com.aerospike.client.Key;
 import com.aerospike.client.metrics.LatencySnapshot;
 import com.aerospike.client.metrics.LatencyType;
 import com.aerospike.client.metrics.LatencyUnit;
+import com.aerospike.client.metrics.MetricsExporterType;
+import com.aerospike.client.metrics.MetricsPolicy;
 import com.aerospike.client.metrics.MetricsSnapshot;
 import com.aerospike.client.metrics.exporter.otel.OpenTelemetryMetricsExporter;
+import com.aerospike.client.policy.AuthMode;
+import com.aerospike.client.policy.ClientPolicy;
+import com.aerospike.client.policy.TlsPolicy;
 
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricExporter;
+import io.prometheus.metrics.core.metrics.Counter;
+import io.prometheus.metrics.exporter.httpserver.HTTPServer;
+import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import io.prometheus.metrics.model.snapshots.CounterSnapshot;
 import io.prometheus.metrics.model.snapshots.HistogramSnapshot;
 import io.prometheus.metrics.model.snapshots.MetricSnapshot;
@@ -95,6 +107,96 @@ class TestAerospikePrometheusIntegration {
         finally {
             exporter.close();
             provider.close();
+        }
+    }
+
+    @Test
+    void applicationOwnedServerServesNativeAndLiveAerospikeMetrics()
+            throws Exception {
+        PrometheusRegistry registry = new PrometheusRegistry();
+        CustomPrometheusMetricReader reader =
+            CustomPrometheusMetricReader.create(
+                PrometheusConfig.builder()
+                    .setRegistry(registry)
+                    .build()
+            );
+        SdkMeterProvider provider = SdkMeterProvider.builder()
+            .registerMetricReader(reader)
+            .build();
+        OpenTelemetryMetricsExporter exporter =
+            new OpenTelemetryMetricsExporter(provider);
+        Counter orders = Counter.builder()
+            .name("webapp_orders")
+            .help("Orders handled by the webapp")
+            .register(registry);
+        HTTPServer server = HTTPServer.builder()
+            .hostname("127.0.0.1")
+            .port(0)
+            .registry(registry)
+            .buildAndStart();
+        AerospikeClient client = null;
+        try {
+            client = new AerospikeClient(
+                clientPolicy("prometheus-webapp"),
+                Host.parseHosts(
+                    environment("AEROSPIKE_HOST", "localhost"),
+                    Integer.parseInt(environment("AEROSPIKE_PORT", "3000"))
+                )
+            );
+            MetricsPolicy policy = new MetricsPolicy();
+            policy.exporter = MetricsExporterType.CUSTOM;
+            policy.exportInterval = Duration.ofMillis(100);
+            policy.enableOperationalMetrics = true;
+            policy.labels = Collections.singletonMap(
+                "client_id",
+                "prometheus-webapp"
+            );
+            policy.addExporter(exporter);
+            client.enableMetrics(policy);
+
+            String namespace = environment("AEROSPIKE_NAMESPACE", "test");
+            Key key = new Key(
+                namespace,
+                environment("AEROSPIKE_SET", "metrics_exporter_it"),
+                "prometheus-webapp"
+            );
+            client.put(null, key, new Bin("orders", 2));
+            client.get(null, key);
+            orders.inc(2);
+
+            String endpoint =
+                "http://127.0.0.1:" + server.getPort() + "/metrics";
+            String scrape = awaitScrape(
+                endpoint,
+                "webapp_orders_total",
+                "aerospike_client_cluster_command_count_total",
+                "client_id=\"prometheus-webapp\""
+            );
+            assertTrue(scrape.contains("webapp_orders_total"));
+            assertTrue(scrape.contains(
+                "aerospike_client_cluster_command_count_total"
+            ));
+
+            provider.close();
+
+            HttpTestClient.Response afterShutdown =
+                HttpTestClient.get(endpoint);
+            assertEquals(200, afterShutdown.statusCode());
+            assertTrue(afterShutdown.body().contains(
+                "webapp_orders_total"
+            ));
+            assertFalse(afterShutdown.body().contains(
+                "aerospike_client_cluster_command_count_total"
+            ));
+        }
+        finally {
+            if (client != null) {
+                client.disableMetrics();
+                client.close();
+            }
+            exporter.close();
+            provider.close();
+            server.close();
         }
     }
 
@@ -202,6 +304,52 @@ class TestAerospikePrometheusIntegration {
             exporter.close();
             provider.close();
         }
+    }
+
+    private static String awaitScrape(
+            String endpoint,
+            String... expected
+    ) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        String latest = "";
+        while (System.nanoTime() < deadline) {
+            HttpTestClient.Response response = HttpTestClient.get(endpoint);
+            latest = response.body();
+            boolean complete = response.statusCode() == 200;
+            for (String fragment : expected) {
+                complete &= latest.contains(fragment);
+            }
+            if (complete) {
+                return latest;
+            }
+            TimeUnit.MILLISECONDS.sleep(20);
+        }
+        throw new AssertionError(
+            "Timed out waiting for shared registry scrape: " + latest
+        );
+    }
+
+    private static ClientPolicy clientPolicy(String appId) {
+        ClientPolicy policy = new ClientPolicy();
+        policy.appId = appId;
+        policy.user = environment("AEROSPIKE_USER", null);
+        policy.password = environment("AEROSPIKE_PASSWORD", null);
+        policy.authMode = AuthMode.valueOf(
+            environment("AEROSPIKE_AUTH_MODE", AuthMode.INTERNAL.name())
+                .toUpperCase()
+        );
+        if (Boolean.parseBoolean(
+                environment("AEROSPIKE_TLS_ENABLED", "false"))) {
+            policy.tlsPolicy = new TlsPolicy();
+        }
+        return policy;
+    }
+
+    private static String environment(String name, String defaultValue) {
+        String value = System.getenv(name);
+        return value == null || value.trim().isEmpty()
+            ? defaultValue
+            : value.trim();
     }
 
     private static MetricsSnapshot snapshot(
