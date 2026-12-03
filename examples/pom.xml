@@ -5,7 +5,7 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>com.aerospike</groupId>
-  <artifactId>aerospike-client-java-telemetry-exporter-example</artifactId>
+  <artifactId>aerospike-client-jdk21-telemetry-exporter-example</artifactId>
   <!-- Must match the version in otel/pom.xml. -->
   <version>0.0.1-SNAPSHOT</version>
 
@@ -36,7 +36,7 @@
   <dependencies>
     <dependency>
       <groupId>com.aerospike</groupId>
-      <artifactId>aerospike-client-java-telemetry-exporter</artifactId>
+      <artifactId>aerospike-client-jdk21-telemetry-exporter</artifactId>
       <version>${project.version}</version>
     </dependency>
     <dependency>

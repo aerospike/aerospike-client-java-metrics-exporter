@@ -1,7 +1,7 @@
 name: CI/CD (artifacts)
 
 # Run manually with a commit on main to release it: builds that commit, publishes it to JFrog as the
-# VERSION file's version, creates release bundle aerospike-client-java-telemetry-exporter <VERSION>,
+# VERSION file's version, creates release bundle aerospike-client-jdk21-telemetry-exporter <VERSION>,
 # promotes it to DEV and tags the commit v<VERSION>.
 # Nothing is published on pushes or pull requests; ci.yaml builds and tests those.
 # An engineer promotes DEV to TEST, then TEST to STAGE, with promote-release-bundle.yaml.
@@ -102,7 +102,7 @@ jobs:
       # Must match the ref in the uses: line above.
       gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
       jf-project: ${{ vars.JFROG_PROJECT }}
-      jf-build-name: aerospike-client-java-telemetry-exporter
+      jf-build-name: aerospike-client-jdk21-telemetry-exporter
       oidc-provider-name: ${{ vars.JFROG_OIDC_PROVIDER }}
       oidc-audience: ${{ vars.JFROG_OIDC_AUDIENCE }}
       version: ${{ needs.version.outputs.version }}
@@ -130,7 +130,7 @@ jobs:
       # Must match the ref in the uses: line above.
       gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
       jf-project: ${{ vars.JFROG_PROJECT }}
-      jf-bundle-name: aerospike-client-java-telemetry-exporter
+      jf-bundle-name: aerospike-client-jdk21-telemetry-exporter
       jf-build-names: ${{ needs.publish.outputs.jf-build-name }}:${{ needs.publish.outputs.jf-build-id }}
       version: ${{ needs.version.outputs.version }}
       # Uploaded by the publish deploy job under its default name; marks the bundle as a multi-module Maven release.
@@ -150,7 +150,7 @@ jobs:
       # Must match the ref in the uses: line above.
       gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
       jf-project: ${{ vars.JFROG_PROJECT }}
-      jf-bundle-name: aerospike-client-java-telemetry-exporter
+      jf-bundle-name: aerospike-client-jdk21-telemetry-exporter
       version: ${{ needs.release-bundle.outputs.bundle-version }}
       target-stage: DEV
       oidc-provider-name: ${{ vars.JFROG_OIDC_PROVIDER }}

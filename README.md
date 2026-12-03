@@ -10,7 +10,7 @@ client and is not the server-side
 - `otel`: `OpenTelemetryMetricsExporter`, plus the backend-neutral metric
   catalog, snapshot-to-point mapping, attributes, validation, and per-client
   snapshot registry (package `com.aerospike.client.metrics.exporter.common`).
-  Published as the single `aerospike-client-java-telemetry-exporter`
+  Published as the single `aerospike-client-jdk21-telemetry-exporter`
   artifact, with no parent POM.
 - `examples`: customer-owned OTLP pipeline and Grafana demonstration. Not
   published.
@@ -30,7 +30,7 @@ transport, gRPC, OkHttp, or Kotlin into an application.
 ```xml
 <dependency>
   <groupId>com.aerospike</groupId>
-  <artifactId>aerospike-client-java-telemetry-exporter</artifactId>
+  <artifactId>aerospike-client-jdk21-telemetry-exporter</artifactId>
   <version>0.0.1-SNAPSHOT</version>
 </dependency>
 

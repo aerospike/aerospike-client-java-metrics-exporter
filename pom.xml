@@ -6,7 +6,7 @@
 
   <!-- Builds the modules together. Not a parent and never published: otel/pom.xml stands alone. -->
   <groupId>com.aerospike</groupId>
-  <artifactId>aerospike-client-java-telemetry-exporter-build</artifactId>
+  <artifactId>aerospike-client-jdk21-telemetry-exporter-build</artifactId>
   <version>0.0.1-SNAPSHOT</version>
   <packaging>pom</packaging>
 
