@@ -24,6 +24,8 @@ services:
   prometheus:
     image: prom/prometheus:v3.14.0
     container_name: aerospike-metrics-example-prometheus
+    extra_hosts:
+      - host.docker.internal:host-gateway
     cap_drop:
       - ALL
     security_opt:
