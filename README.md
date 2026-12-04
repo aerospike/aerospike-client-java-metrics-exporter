@@ -7,10 +7,10 @@ dependencies to either client and is not the server-side
 
 ## Client families
 
-| Directory | Client contract | Java | Publishable artifacts |
-| --- | --- | --- | --- |
-| `client-java-exporter` | Legacy `aerospike-client-jdk21` | 21 | `aerospike-client-jdk21-metrics-common`, `aerospike-client-jdk21-metrics-otel`, `aerospike-client-jdk21-metrics-prometheus` |
-| `client-java-sdk-exporter` | `aerospike-client-sdk` | 21 | `aerospike-client-sdk-metrics-common`, `aerospike-client-sdk-metrics-otel`, `aerospike-client-sdk-metrics-prometheus` |
+| Directory                  | Client contract                 | Java | Publishable artifacts                                                                                                       |
+| -------------------------- | ------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------- |
+| `client-java-exporter`     | Legacy `aerospike-client-jdk21` | 21   | `aerospike-client-jdk21-metrics-common`, `aerospike-client-jdk21-metrics-otel`, `aerospike-client-jdk21-metrics-prometheus` |
+| `client-java-sdk-exporter` | `aerospike-client-sdk`          | 21   | `aerospike-client-sdk-metrics-common`, `aerospike-client-sdk-metrics-otel`, `aerospike-client-sdk-metrics-prometheus`       |
 
 Each directory is a separate Maven family with its own parent POM, dependency
 management, `VERSION` file, release version, compatibility matrix, and release

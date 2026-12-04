@@ -2,7 +2,7 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.161.0
     container_name: aerospike-metrics-example-otel-collector
-    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    command: [--config=/etc/otelcol-contrib/config.yaml]
     cap_drop:
       - ALL
     security_opt:
@@ -10,11 +10,11 @@ services:
     volumes:
       - ./otel-collector.yml:/etc/otelcol-contrib/config.yaml:ro
     ports:
-      - "127.0.0.1:4317:4317"
-      - "127.0.0.1:4318:4318"
-      - "127.0.0.1:9464:9464"
+      - 127.0.0.1:4317:4317
+      - 127.0.0.1:4318:4318
+      - 127.0.0.1:9464:9464
     healthcheck:
-      test: ["CMD", "/otelcol-contrib", "--version"]
+      test: [CMD, /otelcol-contrib, --version]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -29,18 +29,18 @@ services:
     security_opt:
       - no-new-privileges:true
     command:
-      - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--storage.tsdb.path=/prometheus"
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     ports:
-      - "127.0.0.1:9091:9090"
+      - 127.0.0.1:9091:9090
     depends_on:
       otel-collector:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/ready"]
+      test: [CMD, wget, --spider, -q, http://localhost:9090/-/ready]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -63,12 +63,12 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     ports:
-      - "127.0.0.1:3004:3000"
+      - 127.0.0.1:3004:3000
     depends_on:
       prometheus:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/api/health"]
+      test: [CMD, wget, --spider, -q, http://localhost:3000/api/health]
       interval: 10s
       timeout: 5s
       retries: 3
