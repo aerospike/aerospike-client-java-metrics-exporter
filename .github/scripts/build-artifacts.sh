@@ -1,79 +1,170 @@
 #!/usr/bin/env bash
-# Build the Maven artifacts that the shared artifacts CI/CD workflow signs and
-# deploys to JFrog: the jar, sources jar, javadoc jar and POM of each published
-# module. Published modules have no parent POM, so nothing else is deployed.
+# Build the exact three publishable Maven GAVs for one exporter family. Each GAV
+# contributes a main JAR, sources JAR, Javadoc JAR, and standalone flattened POM.
 #
 # Environment:
-#   VERSION     Required. Maven version to publish, for example 0.0.1
-#   CLIENT_REF  Optional. aerospike-client-java commit to build and compile against.
-#               When unset, the released client named in otel/pom.xml is used.
+#   FAMILY        Required: client-java-exporter or client-java-sdk-exporter.
+#   BASE_VERSION  Required base version, for example 0.0.1.
+#   BUILD_TYPE    Optional: snapshot (default) or release.
+#   SOURCE_SHA    Required for snapshots; the full 40-character source commit.
+#   VERSION       Optional exact validation/release version override. Production
+#                 snapshot workflows must not set it; they use BASE_VERSION and
+#                 SOURCE_SHA to produce BASE-SNAPSHOT_fullSHA.
+#   CLIENT_REF    Optional immutable client commit installed from source.
+#   DIST_DIR      Optional output directory (default: dist).
 #
-# TODO(client metrics release): Once an official aerospike-client-jdk21 release
-# contains the metrics exporter API, remove CLIENT_REF and this temporary client
-# source build path after the module POMs use that released version.
-#
-# The script rewrites the version in each published module's POM, so run it on a
-# throwaway checkout. Artifacts are written to dist/.
+# TODO(client metrics release): remove each family's CLIENT_REF source install
+# after its official client release contains the metrics APIs, and update that
+# family POM to use the released client version.
 set -euo pipefail
 
-: "${VERSION:?VERSION must be set}"
+: "${FAMILY:?FAMILY must be set}"
+: "${BASE_VERSION:?BASE_VERSION must be set}"
 
-MODULES=(otel)
-DIST_DIR=dist
-CLIENT_DIR="${RUNNER_TEMP:-target}/aerospike-client-java"
+readonly MODULES=(common otel prometheus)
+readonly GROUP_ID=com.aerospike
+BUILD_TYPE="${BUILD_TYPE:-snapshot}"
+DIST_DIR="${DIST_DIR:-dist}"
 
-if [[ -n "${CLIENT_REF:-}" ]]; then
-  echo "Building aerospike-client-java at ${CLIENT_REF}"
-  rm -rf "${CLIENT_DIR}"
-  git init --quiet "${CLIENT_DIR}"
-  git -C "${CLIENT_DIR}" fetch --quiet --depth 1 \
-    https://github.com/aerospike/aerospike-client-java.git "${CLIENT_REF}"
-  git -C "${CLIENT_DIR}" checkout --quiet FETCH_HEAD
-  mvn -B -ntp -f "${CLIENT_DIR}/pom.xml" -pl client -am install -DskipTests
-else
-  echo "Using the released client named in otel/pom.xml"
-fi
+case "${FAMILY}" in
+  client-java-exporter)
+    CLIENT_REPOSITORY=aerospike-client-java
+    ;;
+  client-java-sdk-exporter)
+    CLIENT_REPOSITORY=aerospike-client-java-sdk
+    ;;
+  *)
+    echo "Unsupported FAMILY: ${FAMILY}" >&2
+    exit 1
+    ;;
+esac
 
-echo "Packaging version ${VERSION}"
-for module in "${MODULES[@]}"; do
-  mvn -B -ntp -f "${module}/pom.xml" versions:set -DnewVersion="${VERSION}" -DgenerateBackupPoms=false
-done
-module_list=$(
-  IFS=,
-  echo "${MODULES[*]}"
-)
-mvn -B -ntp -pl "${module_list}" -am package -DskipTests
-
-rm -rf "${DIST_DIR}"
-mkdir -p "${DIST_DIR}"
-
-for module in "${MODULES[@]}"; do
-  jars=("${module}"/target/*-"${VERSION}".jar)
-  if [[ ${#jars[@]} -ne 1 || ! -f ${jars[0]} ]]; then
-    echo "Expected exactly one ${module} jar for ${VERSION}, found: ${jars[*]}" >&2
+if [[ -n "${VERSION:-}" ]]; then
+  publish_version="${VERSION}"
+elif [[ "${BUILD_TYPE}" == snapshot ]]; then
+  : "${SOURCE_SHA:?SOURCE_SHA must be set for snapshots}"
+  if [[ ! "${SOURCE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "SOURCE_SHA must be a full lowercase 40-character commit SHA" >&2
     exit 1
   fi
-  artifact_id=$(basename "${jars[0]}" "-${VERSION}.jar")
-  cp "${jars[0]}" "${DIST_DIR}/"
-  for classifier in sources javadoc; do
-    jar="${module}/target/${artifact_id}-${VERSION}-${classifier}.jar"
-    if [[ ! -f ${jar} ]]; then
-      echo "Missing ${jar}" >&2
-      exit 1
-    fi
-    cp "${jar}" "${DIST_DIR}/"
+  base="${BASE_VERSION%-SNAPSHOT}"
+  publish_version="${base}-SNAPSHOT_${SOURCE_SHA}"
+elif [[ "${BUILD_TYPE}" == release ]]; then
+  publish_version="${BASE_VERSION%-SNAPSHOT}"
+else
+  echo "BUILD_TYPE must be snapshot or release, got: ${BUILD_TYPE}" >&2
+  exit 1
+fi
+
+if [[ -n "${CLIENT_REF:-}" ]]; then
+  if [[ ! "${CLIENT_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "CLIENT_REF must be a full lowercase 40-character commit SHA" >&2
+    exit 1
+  fi
+  temporary_root="${RUNNER_TEMP:-tmp/build-artifacts-${FAMILY}-${CLIENT_REF}}"
+  client_dir="${temporary_root}/${CLIENT_REPOSITORY}"
+  client_maven_repo="${temporary_root}/m2"
+  mkdir -p "${client_maven_repo}"
+  export MAVEN_ARGS="-Dmaven.repo.local=${client_maven_repo} ${MAVEN_ARGS:-}"
+  echo "Installing ${CLIENT_REPOSITORY} at immutable commit ${CLIENT_REF}"
+  if [[ -e "${client_dir}" ]]; then
+    echo "Temporary client directory already exists: ${client_dir}" >&2
+    exit 1
+  fi
+  git init --quiet "${client_dir}"
+  git -C "${client_dir}" fetch --quiet --depth 1 \
+    "https://github.com/aerospike/${CLIENT_REPOSITORY}.git" "${CLIENT_REF}"
+  git -C "${client_dir}" checkout --quiet --detach FETCH_HEAD
+  case "${FAMILY}" in
+    client-java-exporter)
+      client_version_property=aerospike.client.version
+      ;;
+    client-java-sdk-exporter)
+      client_version_property=aerospike.client.sdk.version
+      ;;
+  esac
+  client_version=$(mvn -B -q -ntp -f "${FAMILY}/pom.xml" \
+    help:evaluate -Dexpression="${client_version_property}" -DforceStdout)
+  if [[ "${CLIENT_REPOSITORY}" == aerospike-client-java ]]; then
+    mvn -B -ntp -f "${client_dir}/pom.xml" -Drevision="${client_version}" \
+      -pl client -am install -DskipTests
+  else
+    mvn -B -ntp -f "${client_dir}/pom.xml" versions:set \
+      -DnewVersion="${client_version}" -DprocessAllModules=true \
+      -DgenerateBackupPoms=false
+    mvn -B -ntp -f "${client_dir}/pom.xml" -pl client -am install -DskipTests
+  fi
+else
+  echo "Using the client coordinate declared by ${FAMILY}/pom.xml"
+fi
+
+echo "Packaging ${FAMILY} as ${publish_version}"
+mvn -B -ntp -f "${FAMILY}/pom.xml" \
+  -pl common,otel,prometheus -am \
+  -Prelease-artifacts \
+  -Drevision="${publish_version}" \
+  -Dchangelist= \
+  -Dsha1= \
+  -DskipTests \
+  clean package
+
+mkdir -p "${DIST_DIR}"
+if [[ -n "$(find "${DIST_DIR}" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+  echo "DIST_DIR must be empty: ${DIST_DIR}" >&2
+  exit 1
+fi
+
+for module in "${MODULES[@]}"; do
+  module_dir="${FAMILY}/${module}"
+  artifact_id=$(
+    mvn -B -q -ntp -f "${module_dir}/pom.xml" \
+      -Drevision="${publish_version}" -Dchangelist= -Dsha1= \
+      help:evaluate -Dexpression=project.artifactId -DforceStdout
+  )
+
+  built_version="${publish_version}"
+  main_jar="${module_dir}/target/${artifact_id}-${built_version}.jar"
+  flattened_pom="${module_dir}/.flattened-pom.xml"
+  [[ -f "${main_jar}" ]] || { echo "Missing ${main_jar}" >&2; exit 1; }
+  [[ -f "${flattened_pom}" ]] || { echo "Missing ${flattened_pom}" >&2; exit 1; }
+
+  for classifier in "" sources javadoc; do
+    suffix=""
+    [[ -n "${classifier}" ]] && suffix="-${classifier}"
+    source_jar="${module_dir}/target/${artifact_id}-${built_version}${suffix}.jar"
+    output_jar="${DIST_DIR}/${artifact_id}-${publish_version}${suffix}.jar"
+    [[ -f "${source_jar}" ]] || { echo "Missing ${source_jar}" >&2; exit 1; }
+    cp "${source_jar}" "${output_jar}"
+
+    # Shared deployment discovers Maven coordinates from pom.properties. Source
+    # and Javadoc JARs do not always contain it, so inject a publish-version copy.
+    descriptor_dir=$(mktemp -d)
+    descriptor_path="${descriptor_dir}/META-INF/maven/${GROUP_ID}/${artifact_id}"
+    mkdir -p "${descriptor_path}"
+    cat > "${descriptor_path}/pom.properties" <<EOF
+artifactId=${artifact_id}
+groupId=${GROUP_ID}
+version=${publish_version}
+EOF
+    jar uf "${output_jar}" -C "${descriptor_dir}" META-INF
+    rm -rf "${descriptor_dir}"
   done
-  # The shared deploy takes coordinates from pom.properties inside each jar and otherwise parses the
-  # file name, which misreads versions like 0.0.1-pr10-318adda. Javadoc jars carry no pom.properties.
-  pom_properties="${module}/target/maven-archiver/pom.properties"
-  group_id=$(sed -n 's/^groupId=//p' "${pom_properties}")
-  descriptor_dir=$(mktemp -d)
-  mkdir -p "${descriptor_dir}/META-INF/maven/${group_id}/${artifact_id}"
-  cp "${pom_properties}" "${descriptor_dir}/META-INF/maven/${group_id}/${artifact_id}/"
-  jar uf "${DIST_DIR}/${artifact_id}-${VERSION}-javadoc.jar" -C "${descriptor_dir}" META-INF
-  rm -rf "${descriptor_dir}"
-  cp "${module}/pom.xml" "${DIST_DIR}/${artifact_id}-${VERSION}.pom"
+
+  output_pom="${DIST_DIR}/${artifact_id}-${publish_version}.pom"
+  cp "${flattened_pom}" "${output_pom}"
+
+  if grep -Eq '<parent>|<modules>|\$\{' "${output_pom}"; then
+    echo "${output_pom} is not a standalone consumer POM" >&2
+    exit 1
+  fi
 done
 
+file_count=$(find "${DIST_DIR}" -maxdepth 1 -type f | wc -l | tr -d ' ')
+if [[ "${file_count}" != 12 ]]; then
+  echo "Expected exactly 12 unsigned files in ${DIST_DIR}, found ${file_count}" >&2
+  find "${DIST_DIR}" -maxdepth 1 -type f -print >&2
+  exit 1
+fi
+
 echo "Artifacts in ${DIST_DIR}:"
-ls -l "${DIST_DIR}"
+find "${DIST_DIR}" -maxdepth 1 -type f -print | sort

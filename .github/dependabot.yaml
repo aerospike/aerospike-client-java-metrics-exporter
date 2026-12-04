@@ -11,18 +11,22 @@ updates:
       - github-actions
 
   - package-ecosystem: maven
-    directory: /
+    directories:
+      - /client-java-exporter
+      - /client-java-sdk-exporter
     schedule:
       interval: weekly
     labels:
       - dependencies
       - java
     ignore:
-      # Published clients lack the metrics exporter API; CI builds it from a pinned commit.
+      # TODO(client metrics releases): remove each ignore after that family's
+      # official client release contains the metrics exporter API.
       - dependency-name: com.aerospike:aerospike-client-jdk21
+      - dependency-name: com.aerospike:aerospike-client-sdk
 
   - package-ecosystem: docker-compose
-    directory: /examples/stack
+    directory: /client-java-exporter/examples/stack
     schedule:
       interval: weekly
     labels:

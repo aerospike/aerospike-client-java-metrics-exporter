@@ -6,11 +6,45 @@
 
   <groupId>com.aerospike</groupId>
   <artifactId>aerospike-client-sdk-metrics-parent</artifactId>
-  <version>0.0.1-SNAPSHOT</version>
+  <version>${revision}${changelist}${sha1}</version>
   <packaging>pom</packaging>
 
   <name>Aerospike Java SDK Metrics Exporter</name>
   <description>Metrics exporters for the Aerospike Java SDK.</description>
+  <url>https://github.com/aerospike/aerospike-client-java-metrics-exporter</url>
+
+  <organization>
+    <name>Aerospike Inc.</name>
+    <url>https://www.aerospike.com</url>
+  </organization>
+
+  <licenses>
+    <license>
+      <name>The Apache License, Version 2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+    </license>
+  </licenses>
+
+  <developers>
+    <developer>
+      <name>Ashish Shaw</name>
+      <email>ashaw@aerospike.com</email>
+      <organization>Aerospike</organization>
+      <organizationUrl>https://www.aerospike.com</organizationUrl>
+    </developer>
+    <developer>
+      <name>Akshitha PV</name>
+      <email>akshithapv@aerospike.com</email>
+      <organization>Aerospike</organization>
+      <organizationUrl>https://www.aerospike.com</organizationUrl>
+    </developer>
+  </developers>
+
+  <scm>
+    <connection>scm:git:https://github.com/aerospike/aerospike-client-java-metrics-exporter.git</connection>
+    <developerConnection>scm:git:git@github.com:aerospike/aerospike-client-java-metrics-exporter.git</developerConnection>
+    <url>https://github.com/aerospike/aerospike-client-java-metrics-exporter</url>
+  </scm>
 
   <modules>
     <module>common</module>
@@ -20,9 +54,14 @@
   </modules>
 
   <properties>
+    <revision>0.0.1</revision>
+    <changelist>-SNAPSHOT</changelist>
+    <sha1></sha1>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>21</maven.compiler.release>
-    <aerospike.client.sdk.version>1.0.0</aerospike.client.sdk.version>
+    <!-- TODO(client metrics release): replace this internal immutable snapshot
+         with the first official SDK release containing the metrics API. -->
+    <aerospike.client.sdk.version>1.0.0-SNAPSHOT_341d49813b61278ebb97480a095ccd30e791bb21</aerospike.client.sdk.version>
     <opentelemetry.version>1.62.0</opentelemetry.version>
     <opentelemetry.prometheus.alpha.version>1.62.0-alpha</opentelemetry.prometheus.alpha.version>
     <prometheus.version>1.10.0</prometheus.version>
@@ -31,6 +70,9 @@
     <maven.compiler.version>3.14.0</maven.compiler.version>
     <maven.enforcer.version>3.5.0</maven.enforcer.version>
     <maven.failsafe.version>3.5.3</maven.failsafe.version>
+    <maven.flatten.version>1.7.3</maven.flatten.version>
+    <maven.javadoc.version>3.12.0</maven.javadoc.version>
+    <maven.source.version>3.3.1</maven.source.version>
     <maven.surefire.version>3.5.3</maven.surefire.version>
     <skipITs>true</skipITs>
   </properties>
@@ -120,9 +162,69 @@
         </plugin>
       </plugins>
     </pluginManagement>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>flatten-maven-plugin</artifactId>
+        <version>${maven.flatten.version}</version>
+        <configuration>
+          <flattenMode>oss</flattenMode>
+          <flattenDependencyMode>direct</flattenDependencyMode>
+        </configuration>
+        <executions>
+          <execution>
+            <id>flatten</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>flatten</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>flatten-clean</id>
+            <phase>clean</phase>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
   </build>
 
   <profiles>
+    <profile>
+      <id>release-artifacts</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>${maven.source.version}</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>${maven.javadoc.version}</version>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <profile>
       <id>integration-tests</id>
       <properties>

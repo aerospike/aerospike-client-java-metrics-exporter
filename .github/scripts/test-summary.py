@@ -1,6 +1,6 @@
 """Write a Markdown summary of the Surefire and Failsafe XML reports.
 
-Usage: test-summary.py [TITLE]
+Usage: test-summary.py [TITLE] [ROOT]
 
 Appends to $GITHUB_STEP_SUMMARY when it is set, otherwise prints to stdout.
 """
@@ -22,11 +22,13 @@ def first_line(text):
 
 def main():
     title = "Test results" + (f" ({sys.argv[1]})" if len(sys.argv) > 1 else "")
+    root = sys.argv[2] if len(sys.argv) > 2 else "."
     rows = []
     failed = []
     totals = dict.fromkeys(COUNTS, 0)
 
-    for path in sorted(glob.glob("**/target/*-reports/TEST-*.xml", recursive=True)):
+    pattern = os.path.join(root, "**/target/*-reports/TEST-*.xml")
+    for path in sorted(glob.glob(pattern, recursive=True)):
         suite = ET.parse(path).getroot()
         counts = {name: int(suite.get(name, 0)) for name in COUNTS}
         for name in COUNTS:

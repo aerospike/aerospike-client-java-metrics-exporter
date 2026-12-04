@@ -2,23 +2,14 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.161.0
     container_name: aerospike-metrics-example-otel-collector
-<<<<<<<< HEAD:client-java-exporter/examples/stack/docker-compose.yaml
-    command: [--config=/etc/otelcol-contrib/config.yaml]
-========
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
->>>>>>>> origin/OM-344-2:client-java-exporter/examples/stack/docker-compose.yml
     volumes:
-      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ./otel-collector.yml:/etc/otelcol-contrib/config.yaml:ro
     ports:
-<<<<<<<< HEAD:client-java-exporter/examples/stack/docker-compose.yaml
-      - 4317:4317
-      - 4318:4318
-      - 9464:9464
-========
       - "127.0.0.1:4317:4317"
       - "127.0.0.1:4318:4318"
       - "127.0.0.1:9464:9464"
@@ -28,7 +19,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 5s
->>>>>>>> origin/OM-344-2:client-java-exporter/examples/stack/docker-compose.yml
     restart: unless-stopped
 
   prometheus:
@@ -39,17 +29,13 @@ services:
     security_opt:
       - no-new-privileges:true
     command:
-      - --config.file=/etc/prometheus/prometheus.yaml
-      - --storage.tsdb.path=/prometheus
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
     volumes:
-      - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     ports:
-<<<<<<<< HEAD:client-java-exporter/examples/stack/docker-compose.yaml
-      - 9091:9090
-========
       - "127.0.0.1:9091:9090"
->>>>>>>> origin/OM-344-2:client-java-exporter/examples/stack/docker-compose.yml
     depends_on:
       otel-collector:
         condition: service_healthy
@@ -77,11 +63,7 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     ports:
-<<<<<<<< HEAD:client-java-exporter/examples/stack/docker-compose.yaml
-      - 3004:3000
-========
       - "127.0.0.1:3004:3000"
->>>>>>>> origin/OM-344-2:client-java-exporter/examples/stack/docker-compose.yml
     depends_on:
       prometheus:
         condition: service_healthy

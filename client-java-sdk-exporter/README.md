@@ -1,7 +1,8 @@
 # Java SDK metrics exporter
 
-This family consumes `com.aerospike:aerospike-client-sdk:1.0.0` from SDK
-`stage` commit `341d49813b61278ebb97480a095ccd30e791bb21`.
+This family consumes internal snapshot
+`com.aerospike:aerospike-client-sdk:1.0.0-SNAPSHOT_341d49813b61278ebb97480a095ccd30e791bb21`.
+Replace it with the first official SDK release containing the metrics API.
 
 Publishable artifacts:
 
