@@ -70,6 +70,7 @@ temp/
 .metadata
 bin/
 target/
+.flattened-pom.xml
 .m2/
 .gradle/
 .idea/

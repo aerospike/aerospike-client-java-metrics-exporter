@@ -1,0 +1,170 @@
+name: E2E
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  schedule:
+    - cron: 30 2 * * * # 08:00 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: "21"
+
+# TODO(OM-366): Re-enable duplicate push suppression after the CI and E2E workflows
+# exist on the PR base branch, so pull_request runs can safely replace duplicate push runs.
+# TODO(OM-366): After these workflows reach their target/default branches, validate a
+# natural main/stage push, an actual scheduled cron, and an internal PR whose base
+# contains the CI and E2E workflows.
+jobs:
+  example-stack:
+    name: Example stack (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # TODO(client metrics releases): remove each source pin after its family
+        # POM consumes an official client release containing the metrics API.
+        include:
+          - label: JDK 21 client
+            family: client-java-exporter
+            client-repository: aerospike-client-java
+            client-ref: d1105aaed81e3c82a7bd5cb0f0fb4f352cd576c0
+            client-artifact: aerospike-client-jdk21
+            client-version-property: aerospike.client.version
+            client-api-class: com/aerospike/client/metrics/IMetricsExporter.class
+            expected-metric: aerospike_client_cluster_total_nodes
+            expected-otel-metric: aerospike.client.cluster.total_nodes
+            expected-client-ids: primary reporting
+          - label: Java SDK
+            family: client-java-sdk-exporter
+            client-repository: aerospike-client-java-sdk
+            client-ref: 341d49813b61278ebb97480a095ccd30e791bb21
+            client-artifact: aerospike-client-sdk
+            client-version-property: aerospike.client.sdk.version
+            client-api-class: com/aerospike/client/sdk/metrics/IMetricsExporter.class
+            expected-metric: aerospike_client_recover_queue_size
+            expected-otel-metric: aerospike.client.recover_queue_size
+            expected-client-ids: sdk-example
+    services:
+      aerospike:
+        image: aerospike/aerospike-server:8.2.0.0
+        ports:
+          - 3000:3000
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@ab7a9404c0f3da075243ca237b5fac12c98deaa5 # v2.19.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+          cache-dependency-path: ${{ matrix.family }}/pom.xml
+
+      - name: Install the pinned client
+        uses: ./.github/actions/install-client
+        with:
+          repository: ${{ matrix.client-repository }}
+          ref: ${{ matrix.client-ref }}
+          artifact-id: ${{ matrix.client-artifact }}
+          family-directory: ${{ matrix.family }}
+          version-property: ${{ matrix.client-version-property }}
+          api-class: ${{ matrix.client-api-class }}
+
+      - name: Wait for Aerospike
+        run: timeout 60 bash -c 'until (echo > /dev/tcp/localhost/3000) 2>/dev/null; do sleep 1; done'
+
+      - name: Run the example stack
+        env:
+          FAMILY_ROOT: ${{ github.workspace }}/${{ matrix.family }}
+          COMPOSE_PROJECT: exporter-${{ matrix.family }}-${{ github.run_id }}
+          EXPECTED_METRIC: ${{ matrix.expected-metric }}
+          EXPECTED_OTEL_METRIC: ${{ matrix.expected-otel-metric }}
+          EXPECTED_CLIENT_IDS: ${{ matrix.expected-client-ids }}
+        run: bash client-java-exporter/examples/run.sh
+
+  client-canary:
+    name: Newest client commit (${{ matrix.label }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # TODO(client metrics releases): remove temporary moving-branch canaries
+        # after each family has a stable official client release and normal CI
+        # tests that released dependency.
+        include:
+          - label: JDK 21 client
+            family: client-java-exporter
+            client-repository: aerospike-client-java
+            client-ref: CLIENT-OM-330-client-metrics
+            client-artifact: aerospike-client-jdk21
+            client-version-property: aerospike.client.version
+            client-api-class: com/aerospike/client/metrics/IMetricsExporter.class
+          - label: Java SDK
+            family: client-java-sdk-exporter
+            client-repository: aerospike-client-java-sdk
+            client-ref: stage
+            client-artifact: aerospike-client-sdk
+            client-version-property: aerospike.client.sdk.version
+            client-api-class: com/aerospike/client/sdk/metrics/IMetricsExporter.class
+    services:
+      aerospike:
+        image: aerospike/aerospike-server:8.2.0.0
+        ports:
+          - 3000:3000
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@ab7a9404c0f3da075243ca237b5fac12c98deaa5 # v2.19.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Install the newest client commit
+        uses: ./.github/actions/install-client
+        with:
+          repository: ${{ matrix.client-repository }}
+          ref: ${{ matrix.client-ref }}
+          require-immutable: "false"
+          artifact-id: ${{ matrix.client-artifact }}
+          family-directory: ${{ matrix.family }}
+          version-property: ${{ matrix.client-version-property }}
+          api-class: ${{ matrix.client-api-class }}
+
+      - name: Wait for Aerospike
+        run: timeout 60 bash -c 'until (echo > /dev/tcp/localhost/3000) 2>/dev/null; do sleep 1; done'
+
+      - name: Unit and integration tests
+        run: mvn -B -ntp -f "${{ matrix.family }}/pom.xml" -Pintegration-tests clean verify
+
+      - name: Test summary
+        if: always()
+        run: python3 .github/scripts/test-summary.py "Newest ${{ matrix.label }} commit" "${{ matrix.family }}"

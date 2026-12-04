@@ -1,110 +1,205 @@
-# =============================================================================
-# Standard CI/CD Pipeline (artifacts)
-# =============================================================================
-#
-# This workflow uses the shared-workflows orchestrator to handle the full
-# build -> sign -> deploy lifecycle. Uncomment the jobs below to enable.
-#
-# WHEN TO USE THIS:
-#   Choose this if you want a single workflow call that handles everything.
-#   You provide a build script and configuration; the orchestrator does the rest.
-#
-# WHEN TO USE cicd-composable.yaml INSTEAD:
-#   Choose composable if you need custom steps between pipeline stages
-#   (e.g., integration tests after build but before signing).
-#
-# GETTING STARTED:
-#   1. Replace the triggers and no-op job below with the commented-out pipeline
-#   2. Replace the dummy build-script with your actual build commands
-#   3. Run setup.sh to replace template values, or edit them manually
-#   4. Edit setup-github-protection.sh to add your CI/CD check name
-#      to the CHECKS variable, then re-run it to update the ruleset
-#
-# DOCS:
-#   Standard pipeline:  https://github.com/aerospike/shared-workflows/blob/main/.github/workflows/docs/CICD-standard.md
-#   Matrix builds:      https://github.com/aerospike/shared-workflows/blob/main/.github/workflows/docs/artifacts-cicd-matrix.schema.json
-#   Full example:       https://github.com/aerospike/shared-workflows/blob/main/.github/workflows/example_artifacts-cicd.yaml
-#
-# ADVANCED OPTIONS (add to the cicd job when needed):
-#
-#   Multi-platform matrix builds:
-#       matrix-json: >-
-#         {"include":[
-#           {"runs-on":"ubuntu-22.04","distro":"jammy","arch":"x86_64"},
-#           {"runs-on":"ubuntu-22.04","distro":"el9","arch":"x86_64"}
-#         ]}
-#
-#   Java/Maven setup:
-#       setup-java: true
-#       java-version: "21"
-#       java-distribution: temurin
-#       java-cache: maven
-#       jar-group-id: com.aerospike
-#
-#   Dotnet setup:
-#       setup-dotnet: true
-#       dotnet-version: "8.0"
-
 name: CI/CD (artifacts)
 
-on: workflow_dispatch
+# Run manually with a family and commit on main. The selected family's VERSION
+# and three Maven GAVs are built, signed, uploaded, bundled, and promoted to DEV.
+# Nothing is published on pushes or pull requests; ci.yaml builds and tests those.
+# An engineer promotes DEV to TEST, then TEST to STAGE, with promote-release-bundle.yaml.
+# A product manager promotes STAGE to PROD in the JFrog UI. The repo token cannot do that.
+#
+# TODO(release versioning): The direct model consumes VERSION as soon as its immutable bundle is
+# created. If internal validation rejects it, do not promote it to PROD; fix forward with the next
+# version. Keep this simple model for now, but reconsider connector-style X.Y.Z-N candidates if the
+# team later requires contiguous public versions or formal repeated release candidates.
+
+on:
+  workflow_dispatch:
+    inputs:
+      family:
+        description: Exporter family to release
+        required: true
+        type: choice
+        options:
+          - client-java-exporter
+          - client-java-sdk-exporter
+      release-sha:
+        description: Commit on main to release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One release at a time.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  # TODO(client metrics releases): remove each source pin after the corresponding
+  # official client release contains the metrics API. Stable releases
+  # intentionally refuse to run while the selected family's pin is present.
+  JDK21_CLIENT_REF: d1105aaed81e3c82a7bd5cb0f0fb4f352cd576c0
+  SDK_CLIENT_REF: 341d49813b61278ebb97480a095ccd30e791bb21
 
 jobs:
-  noop:
-    if: false
-    runs-on: ubuntu-latest
+  version:
+    name: Version
+    # Publishing needs the JFrog OIDC trust (set through the JFROG_* repository variables).
+    if: vars.JFROG_PROJECT != '' && vars.JFROG_OIDC_PROVIDER != '' && vars.JFROG_OIDC_AUDIENCE != ''
+    runs-on: ubuntu-24.04
+    outputs:
+      family: ${{ steps.version.outputs.family }}
+      bundle-name: ${{ steps.version.outputs.bundle-name }}
+      version: ${{ steps.version.outputs.version }}
+      client-ref: ${{ steps.version.outputs.client-ref }}
+      source-sha: ${{ steps.version.outputs.source-sha }}
     steps:
-      - run: true
-# -------- REPLACE THE ABOVE WITH THE PIPELINE BELOW TO ENABLE --------
-#
-# on:
-#   push:
-#     branches: [main]
-#     tags: [v*]
-#   pull_request:
-#     branches: [main]
-#   workflow_dispatch:
-#
-# permissions:
-#   contents: read
-#   id-token: write
-#
-# jobs:
-#   extract-version:
-#     runs-on: ubuntu-latest
-#     outputs:
-#       version: ${{ steps.extract.outputs.version }}
-#     steps:
-#       - name: Harden the runner (Audit all outbound calls)
-#         uses: step-security/harden-runner@a90bcbc6539c36a85cdfeb73f7e2f433735f215b # v2.15.0
-#         with:
-#           egress-policy: audit
-#
-#       - name: Checkout
-#         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-#
-#       - name: Extract version
-#         id: extract
-#         uses: aerospike/shared-workflows/.github/actions/extract-version-from-tag@7f633569d89f706899e6b8f2151a3b200576c1fd # v3.1.1
-#
-#   cicd:
-#     needs: extract-version
-#     uses: aerospike/shared-workflows/.github/workflows/reusable_artifacts-cicd.yaml@7f633569d89f706899e6b8f2151a3b200576c1fd # v3.1.1
-#     with:
-#       gh-workflows-ref: 7f633569d89f706899e6b8f2151a3b200576c1fd # v3.1.1
-#       jf-project: test
-#       jf-build-name: test-build
-#       version: ${{ needs.extract-version.outputs.version }}
-#       gh-artifact-directory: dist
-#       oidc-provider-name: gh-dev-test
-#       oidc-audience: aerospike/testing
-#       dry-run: ${{ github.event_name == 'pull_request' }}
-#       build-script: |
-#         set -euo pipefail
-#         echo "Building version: ${{ needs.extract-version.outputs.version }}"
-#         mkdir -p dist
-#         echo "hello-world" > dist/hello-world.txt
-#     secrets:
-#       gpg-private-key: ${{ secrets.GPG_SECRET_KEY }}
-#       gpg-public-key: ${{ secrets.GPG_PUBLIC_KEY }}
-#       gpg-key-pass: ${{ secrets.GPG_PASS }}
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@ab7a9404c0f3da075243ca237b5fac12c98deaa5 # v2.19.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.release-sha }}
+          # The release checks need main's history and the existing tags.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the commit and compute the version
+        id: version
+        env:
+          FAMILY: ${{ inputs.family }}
+          RELEASE_SHA: ${{ inputs.release-sha }}
+        run: |
+          if [[ ! "${RELEASE_SHA}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "::error::release-sha must be a commit hash, got: ${RELEASE_SHA}"
+            exit 1
+          fi
+          source_sha=$(git rev-parse --verify "${RELEASE_SHA}^{commit}")
+          if ! git merge-base --is-ancestor "${source_sha}" origin/main; then
+            echo "::error::${source_sha} is not on main"
+            exit 1
+          fi
+          case "${FAMILY}" in
+            client-java-exporter)
+              bundle_name=aerospike-client-jdk21-telemetry-exporter
+              client_ref="${JDK21_CLIENT_REF}"
+              tag="v$(tr -d '[:space:]' < "${FAMILY}/VERSION")"
+              ;;
+            client-java-sdk-exporter)
+              echo "::error::Stable Java SDK releases are blocked until a family-qualified Git tag convention is approved."
+              exit 1
+              ;;
+            *)
+              echo "::error::Unsupported family: ${FAMILY}"
+              exit 1
+              ;;
+          esac
+          version=$(tr -d '[:space:]' < "${FAMILY}/VERSION")
+          if git rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then
+            echo "::error::${tag} is already released. Bump ${FAMILY}/VERSION first."
+            exit 1
+          fi
+          if [[ -n "${client_ref}" ]]; then
+            echo "::error::Release ${version} would depend on unreleased client commit ${client_ref}." \
+              "Update ${FAMILY}/pom.xml to an official client release and clear that family's client pin first."
+            exit 1
+          fi
+          echo "Releasing ${FAMILY} at ${source_sha} as ${version}"
+          {
+            echo "family=${FAMILY}"
+            echo "bundle-name=${bundle_name}"
+            echo "version=${version}"
+            echo "client-ref=${client_ref}"
+            echo "source-sha=${source_sha}"
+          } >> "${GITHUB_OUTPUT}"
+
+  publish:
+    name: Publish
+    needs: version
+    permissions:
+      contents: read
+      id-token: write
+    uses: aerospike/shared-workflows/.github/workflows/reusable_artifacts-cicd.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+    with:
+      # Must match the ref in the uses: line above.
+      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+      jf-project: ${{ vars.JFROG_PROJECT }}
+      jf-build-name: ${{ needs.version.outputs.bundle-name }}
+      oidc-provider-name: ${{ vars.JFROG_OIDC_PROVIDER }}
+      oidc-audience: ${{ vars.JFROG_OIDC_AUDIENCE }}
+      version: ${{ needs.version.outputs.version }}
+      build-type: release
+      gh-source-ref: ${{ needs.version.outputs.source-sha }}
+      gh-artifact-directory: dist
+      build-script-path: .github/scripts/build-artifacts.sh
+      build-env: FAMILY=${{ needs.version.outputs.family }};BASE_VERSION=${{ needs.version.outputs.version }};BUILD_TYPE=release;CLIENT_REF=${{ needs.version.outputs.client-ref }}
+      setup-java: true
+      java-version: "21"
+      jar-group-id: com.aerospike
+    secrets:
+      gpg-private-key: ${{ secrets.GPG_SECRET_KEY }}
+      gpg-public-key: ${{ secrets.GPG_PUBLIC_KEY }}
+      gpg-key-pass: ${{ secrets.GPG_PASS }}
+
+  release-bundle:
+    name: Release bundle
+    needs: [version, publish]
+    permissions:
+      contents: read
+      id-token: write
+    uses: aerospike/shared-workflows/.github/workflows/reusable_create-release-bundle.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+    with:
+      # Must match the ref in the uses: line above.
+      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+      jf-project: ${{ vars.JFROG_PROJECT }}
+      jf-bundle-name: ${{ needs.version.outputs.bundle-name }}
+      jf-build-names: ${{ needs.publish.outputs.jf-build-name }}:${{ needs.publish.outputs.jf-build-id }}
+      version: ${{ needs.version.outputs.version }}
+      # Uploaded by the publish deploy job under its default name; marks the bundle as a multi-module Maven release.
+      gh-bundle-metadata-artifact-name: bundle-metadata
+      oidc-provider-name: ${{ vars.JFROG_OIDC_PROVIDER }}
+      oidc-audience: ${{ vars.JFROG_OIDC_AUDIENCE }}
+
+  promote-dev:
+    name: Promote to DEV
+    needs: [version, release-bundle]
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    uses: aerospike/shared-workflows/.github/workflows/reusable_promote-release-bundle.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+    with:
+      # Must match the ref in the uses: line above.
+      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+      jf-project: ${{ vars.JFROG_PROJECT }}
+      jf-bundle-name: ${{ needs.version.outputs.bundle-name }}
+      version: ${{ needs.release-bundle.outputs.bundle-version }}
+      target-stage: DEV
+      oidc-provider-name: ${{ vars.JFROG_OIDC_PROVIDER }}
+      oidc-audience: ${{ vars.JFROG_OIDC_AUDIENCE }}
+
+  tag:
+    name: Tag the release
+    needs: [version, release-bundle]
+    if: needs.version.outputs.family == 'client-java-exporter'
+    # Tags as soon as the release is published, so a failed promotion cannot lead to the version being released twice.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@ab7a9404c0f3da075243ca237b5fac12c98deaa5 # v2.19.3
+        with:
+          egress-policy: audit
+
+      - name: Create the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}
+          SOURCE_SHA: ${{ needs.version.outputs.source-sha }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${SOURCE_SHA}"
+          echo "Tagged ${SOURCE_SHA} as ${TAG}"

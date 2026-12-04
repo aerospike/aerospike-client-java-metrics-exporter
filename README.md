@@ -7,10 +7,10 @@ dependencies to either client and is not the server-side
 
 ## Client families
 
-| Directory | Client contract | Java | Publishable artifacts |
-| --- | --- | --- | --- |
-| `client-java-exporter` | Legacy `aerospike-client-jdk21` | 21 | `aerospike-client-jdk21-metrics-common`, `aerospike-client-jdk21-metrics-otel`, `aerospike-client-jdk21-metrics-prometheus` |
-| `client-java-sdk-exporter` | `aerospike-client-sdk` | 21 | `aerospike-client-sdk-metrics-common`, `aerospike-client-sdk-metrics-otel`, `aerospike-client-sdk-metrics-prometheus` |
+| Directory                  | Client contract                 | Java | Publishable artifacts                                                                                                       |
+| -------------------------- | ------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------- |
+| `client-java-exporter`     | Legacy `aerospike-client-jdk21` | 21   | `aerospike-client-jdk21-metrics-common`, `aerospike-client-jdk21-metrics-otel`, `aerospike-client-jdk21-metrics-prometheus` |
+| `client-java-sdk-exporter` | `aerospike-client-sdk`          | 21   | `aerospike-client-sdk-metrics-common`, `aerospike-client-sdk-metrics-otel`, `aerospike-client-sdk-metrics-prometheus`       |
 
 Each directory is a separate Maven family with its own parent POM, dependency
 management, `VERSION` file, release version, compatibility matrix, and release
@@ -160,6 +160,18 @@ one family does not require releasing the other. Release automation must select
 the family POM and `VERSION` file, build only that reactor, and publish only
 that family's three production artifacts.
 
+Approved JFrog build and release-bundle names are:
+
+- JDK 21: `aerospike-client-jdk21-telemetry-exporter`
+- Java SDK: `aerospike-client-java-sdk-telemetry-exporter`
+- JDK 8: `aerospike-client-jdk8-telemetry-exporter`
+
+Pushes to `stage` publish a changed family with a resolvable client dependency
+as an immutable `<base>-SNAPSHOT_<full-commit-SHA>`, create its internal
+release bundle, and promote it to JFrog DEV only. The SDK qualifies now; JDK 21
+remains explicitly blocked while its required client commit is source-only.
+Pull requests, feature branches, `main`, and `master` do not publish snapshots.
+
 JDK 8 is a separate release line maintained on `OM-386` / `stage-jdk8`. Its
 future artifact IDs are:
 
@@ -167,14 +179,20 @@ future artifact IDs are:
 - `aerospike-client-jdk8-metrics-otel`
 - `aerospike-client-jdk8-metrics-prometheus`
 
-JDK 8 restructuring, CI/CD, shared workflows, and performance-lab changes are
-outside this branch. CI/CD will be adapted later on `OM-366`; performance tests
-belong in `aerospike-client-telemetry-perf`.
+JDK 8 restructuring, CI/CD, and shared-workflow changes remain a reviewed
+follow-up on `OM-386` / `stage-jdk8`; this branch does not publish that family.
+Performance tests belong in `aerospike-client-telemetry-perf`.
 
 ## Compatibility source
 
+The JDK 21 family is tested against source-only client commit
+`d1105aaed81e3c82a7bd5cb0f0fb4f352cd576c0`; production snapshot publication
+is blocked until a matching internal or official client coordinate exists.
 The SDK family is developed against
-`aerospike-client-java-sdk` `stage` commit
-`341d49813b61278ebb97480a095ccd30e791bb21`.
+internal client snapshot
+`1.0.0-SNAPSHOT_341d49813b61278ebb97480a095ccd30e791bb21`.
+The SDK snapshot exists in internal JFrog and is pinned to an immutable commit.
+Replace each temporary dependency with its official stable release when
+available.
 Do not claim compatibility with other client or OTel versions until they are
 tested and added to the family compatibility matrix.

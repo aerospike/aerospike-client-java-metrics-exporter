@@ -1,0 +1,132 @@
+name: Install pinned Aerospike client
+description: Build one client family at an immutable commit in an isolated Maven repository.
+
+# TODO(client metrics releases): Delete this temporary action after both the
+# aerospike-client-jdk21 and aerospike-client-sdk official releases contain
+# their metrics APIs and all exporter workflows consume those releases.
+
+inputs:
+  repository:
+    description: Aerospike client repository name
+    required: true
+  ref:
+    description: Client commit, or a moving branch only for a canary
+    required: true
+  require-immutable:
+    description: Require ref to be a full commit SHA
+    required: false
+    default: "true"
+  artifact-id:
+    description: Client artifact the exporter compiles against
+    required: true
+  family-directory:
+    description: Exporter family directory containing pom.xml
+    required: true
+  version-property:
+    description: Maven property naming the client version
+    required: true
+  api-class:
+    description: Required class path inside the installed client JAR
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate immutable client input
+      shell: bash
+      env:
+        CLIENT_REF: ${{ inputs.ref }}
+        CLIENT_REPOSITORY: ${{ inputs.repository }}
+        REQUIRE_IMMUTABLE: ${{ inputs.require-immutable }}
+      run: |
+        if [[ "${REQUIRE_IMMUTABLE}" == true && ! "${CLIENT_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::${CLIENT_REPOSITORY} ref must be a full lowercase commit SHA"
+          exit 1
+        fi
+
+    - name: Checkout client source
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        repository: aerospike/${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        path: .client-src-${{ inputs.artifact-id }}
+        persist-credentials: false
+
+    - name: Configure isolated Maven repository
+      id: cache-key
+      shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        CLIENT_REPOSITORY: ${{ inputs.repository }}
+        FAMILY_DIRECTORY: ${{ inputs.family-directory }}
+        VERSION_PROPERTY: ${{ inputs.version-property }}
+      run: |
+        client_sha=$(git -C ".client-src-${ARTIFACT_ID}" rev-parse HEAD)
+        client_version=$(mvn -B -q -f "${FAMILY_DIRECTORY}/pom.xml" \
+          help:evaluate -Dexpression="${VERSION_PROPERTY}" -DforceStdout)
+        repo="${RUNNER_TEMP}/m2-${ARTIFACT_ID}-${client_sha}"
+        mkdir -p "${repo}"
+        java_version=$(java -XshowSettings:properties -version 2>&1 | awk -F' = ' '/java.specification.version/ {print $2}')
+        echo "MAVEN_ARGS=-Dmaven.repo.local=${repo}" >> "${GITHUB_ENV}"
+        echo "client-version=${client_version}" >> "${GITHUB_OUTPUT}"
+        echo "repo=${repo}" >> "${GITHUB_OUTPUT}"
+        echo "key=aerospike-client-${RUNNER_OS}-java${java_version}-${CLIENT_REPOSITORY}-${client_sha}" >> "${GITHUB_OUTPUT}"
+
+    - name: Restore the client build
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.cache-key.outputs.repo }}/com/aerospike/aerospike-parent
+          ${{ steps.cache-key.outputs.repo }}/com/aerospike/${{ inputs.artifact-id }}
+        key: ${{ steps.cache-key.outputs.key }}
+
+    - name: Build and install the client
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: .client-src-${{ inputs.artifact-id }}
+      env:
+        CLIENT_REPOSITORY: ${{ inputs.repository }}
+        CLIENT_VERSION: ${{ steps.cache-key.outputs.client-version }}
+      run: |
+        case "${CLIENT_REPOSITORY}" in
+          aerospike-client-java)
+            mvn -B -ntp -Drevision="${CLIENT_VERSION}" -pl client -am install -DskipTests
+            ;;
+          aerospike-client-java-sdk)
+            mvn -B -ntp versions:set -DnewVersion="${CLIENT_VERSION}" \
+              -DprocessAllModules=true -DgenerateBackupPoms=false
+            mvn -B -ntp -pl client -am install -DskipTests
+            ;;
+          *)
+            echo "::error::Unsupported client repository: ${CLIENT_REPOSITORY}"
+            exit 1
+            ;;
+        esac
+
+    - name: Save the client build
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.cache-key.outputs.repo }}/com/aerospike/aerospike-parent
+          ${{ steps.cache-key.outputs.repo }}/com/aerospike/${{ inputs.artifact-id }}
+        key: ${{ steps.cache-key.outputs.key }}
+
+    - name: Check the installed client has the metrics API
+      shell: bash
+      env:
+        API_CLASS: ${{ inputs.api-class }}
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        FAMILY_DIRECTORY: ${{ inputs.family-directory }}
+        MAVEN_REPOSITORY: ${{ steps.cache-key.outputs.repo }}
+        VERSION_PROPERTY: ${{ inputs.version-property }}
+      run: |
+        version=$(mvn -B -q -f "${FAMILY_DIRECTORY}/pom.xml" \
+          help:evaluate -Dexpression="${VERSION_PROPERTY}" -DforceStdout)
+        jar="${MAVEN_REPOSITORY}/com/aerospike/${ARTIFACT_ID}/${version}/${ARTIFACT_ID}-${version}.jar"
+        if ! unzip -l "${jar}" "${API_CLASS}" >/dev/null; then
+          echo "::error::${jar} has no ${API_CLASS}, so it is not the pinned client build"
+          exit 1
+        fi
+        echo "Using ${jar}"

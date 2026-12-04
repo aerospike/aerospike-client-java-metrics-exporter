@@ -1,12 +1,37 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: daily
     labels:
       - dependencies
       - github-actions
+
+  - package-ecosystem: maven
+    directories:
+      - /client-java-exporter
+      - /client-java-sdk-exporter
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+      - java
+    ignore:
+      # TODO(client metrics releases): remove each ignore after that family's
+      # official client release contains the metrics exporter API.
+      - dependency-name: com.aerospike:aerospike-client-jdk21
+      - dependency-name: com.aerospike:aerospike-client-sdk
+
+  - package-ecosystem: docker-compose
+    directory: /client-java-exporter/examples/stack
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+      - docker
 
   # Add additional package ecosystems as needed for your project
   # Python dependencies (uncomment if using Python)
