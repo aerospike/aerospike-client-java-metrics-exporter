@@ -1,209 +1,180 @@
-# Aerospike Java Client Metrics OpenTelemetry Exporter
+# Aerospike Java client metrics exporters
 
-This repository provides an optional OpenTelemetry adapter for Aerospike Java
-client metrics. It does not add telemetry dependencies to the core Aerospike
-client and is not the server-side
+This monorepo contains independent OpenTelemetry and Prometheus exporter
+families for two different Aerospike Java clients. It does not add telemetry
+dependencies to either client and is not the server-side
 [Aerospike Prometheus Exporter](https://github.com/aerospike/aerospike-prometheus-exporter).
 
-## Modules
+## Client families
 
-- `otel`: `OpenTelemetryMetricsExporter`, plus the backend-neutral metric
-  catalog, snapshot-to-point mapping, attributes, validation, and per-client
-  snapshot registry (package `com.aerospike.client.metrics.exporter.common`).
-  Published as the single `aerospike-client-java-telemetry-exporter`
-  artifact, with no parent POM.
-- `examples`: customer-owned OTLP pipeline and Grafana demonstration. Not
-  published.
+| Directory | Client contract | Java | Publishable artifacts |
+| --- | --- | --- | --- |
+| `client-java-exporter` | Legacy `aerospike-client-jdk21` | 21 | `aerospike-client-jdk21-metrics-common`, `aerospike-client-jdk21-metrics-otel`, `aerospike-client-jdk21-metrics-prometheus` |
+| `client-java-sdk-exporter` | `aerospike-client-sdk` | 21 | `aerospike-client-sdk-metrics-common`, `aerospike-client-sdk-metrics-otel`, `aerospike-client-sdk-metrics-prometheus` |
 
-The artifact works with `aerospike-client-jdk21` and
-`aerospike-client-bc-jdk21`.
+Each directory is a separate Maven family with its own parent POM, dependency
+management, `VERSION` file, release version, compatibility matrix, and release
+bundle. The root POM only aggregates both families and must not be published.
 
-The Java adapter currently supports OpenTelemetry only. Prometheus or Mimir can
-still be used downstream of an OpenTelemetry Collector.
+The two `common` modules are deliberately independent. The legacy and SDK
+snapshot contracts differ, so there is no shared production DTO, registry, or
+mapper between them. Common behavior is enforced by tests.
 
-## Dependencies
+## Which dependency should an application use?
 
-The adapter is intentionally lightweight. Its OTel API and metrics SDK
-dependencies are `provided`; it does not pull an SDK implementation, OTLP
-transport, gRPC, OkHttp, or Kotlin into an application.
+An OTel application declares the OTel artifact matching its client:
+
+```xml
+<!-- Legacy JDK 21 client -->
+<dependency>
+  <groupId>com.aerospike</groupId>
+  <artifactId>aerospike-client-jdk21-metrics-otel</artifactId>
+  <version>0.0.1-SNAPSHOT</version>
+</dependency>
+
+<!-- Java SDK: use this instead for aerospike-client-sdk -->
+<dependency>
+  <groupId>com.aerospike</groupId>
+  <artifactId>aerospike-client-sdk-metrics-otel</artifactId>
+  <version>0.0.1-SNAPSHOT</version>
+</dependency>
+```
+
+A Prometheus application declares only the matching Prometheus artifact:
 
 ```xml
 <dependency>
   <groupId>com.aerospike</groupId>
-  <artifactId>aerospike-client-java-telemetry-exporter</artifactId>
+  <artifactId>aerospike-client-sdk-metrics-prometheus</artifactId>
   <version>0.0.1-SNAPSHOT</version>
 </dependency>
-
-<!-- Selected and owned by the application. -->
-<dependency>
-  <groupId>io.opentelemetry</groupId>
-  <artifactId>opentelemetry-sdk-metrics</artifactId>
-  <version>1.49.0</version>
-</dependency>
-<dependency>
-  <groupId>io.opentelemetry</groupId>
-  <artifactId>opentelemetry-exporter-otlp</artifactId>
-  <version>1.49.0</version>
-</dependency>
 ```
 
-This version is built and tested with OpenTelemetry Java `1.49.0`. The
-artifact's tested compatibility target is `1.49.0`.
+Replace `sdk` with `jdk21` for the legacy client. The Prometheus artifact pulls
+its family's OTel and common artifacts transitively. Applications normally do
+not declare a `common` artifact directly.
 
-## Customer-owned OpenTelemetry setup
+OTel API and metrics SDK dependencies are `provided`. The application owns the
+`SdkMeterProvider`, OTLP readers/exporters, Prometheus readers, registries, and
+HTTP server lifecycle. The adapter never installs a global provider and never
+closes an application-owned provider.
 
-The application constructs and owns the OTLP exporter, metric reader, and meter
-provider. The Aerospike adapter registers callbacks with that provider.
+Stable Prometheus client_java dependencies exist only in the Prometheus
+artifacts. The official OTel Prometheus alpha exporter is a test-scope
+compatibility oracle; it is not referenced by production code or delivered to
+customers.
+
+## OpenTelemetry and Prometheus ownership
+
+`export(snapshot)` synchronously deep-copies the client-owned snapshot and then
+returns. OTel collection, Prometheus scraping, and network I/O use the retained
+exporter-owned data and do not block the client export callback.
+
+Prometheus supports two explicit modes:
+
+- Exporter-managed: construct a reader and call `startHttpServer()`. Construction
+  never binds a port. The default endpoint is
+  `http://127.0.0.1:9464/metrics`.
+- Application-managed: supply a `PrometheusRegistry` and start the HTTP server
+  yourself. Reader shutdown unregisters its collector but does not stop that
+  server.
+
+The default registry is private; the global registry is never selected
+implicitly. Exporter-managed endpoints support TLS and mTLS with
+application-supplied certificate files.
+
+OTLP and Prometheus readers can be registered on one application-owned
+provider:
 
 ```java
-OtlpGrpcMetricExporter transport = OtlpGrpcMetricExporter.builder()
-    .setEndpoint("http://localhost:4317")
+SdkMeterProvider provider = SdkMeterProvider.builder()
+    .registerMetricReader(periodicOtlpReader)
+    .registerMetricReader(prometheusReader)
     .build();
-
-PeriodicMetricReader reader = PeriodicMetricReader.builder(transport)
-    .setInterval(Duration.ofSeconds(30))
-    .build();
-
-SdkMeterProvider meterProvider = SdkMeterProvider.builder()
-    .registerMetricReader(reader)
-    .build();
-
-OpenTelemetryMetricsExporter aerospikeExporter =
-    new OpenTelemetryMetricsExporter(meterProvider);
-
-MetricsPolicy metricsPolicy = new MetricsPolicy();
-metricsPolicy.exporter = MetricsExporterType.CUSTOM;
-metricsPolicy.exportInterval = Duration.ofSeconds(30);
-metricsPolicy.enableOperationalMetrics = true;
-metricsPolicy.enableUsageMetrics = true;
-metricsPolicy.labels = Map.of("client_id", "orders-client");
-metricsPolicy.addExporter(aerospikeExporter);
-
-AerospikeClient client =
-    new AerospikeClient(new ClientPolicy(), "localhost", 3000);
-client.enableMetrics(metricsPolicy);
-
-// Use the client.
-
-client.disableMetrics();
-client.close();
-aerospikeExporter.close();
-meterProvider.close();
 ```
 
-`client_id` must be a non-blank, stable label. It lets one adapter safely keep
-independent state for multiple Aerospike clients.
+## SDK-specific behavior
 
-The adapter never closes the application provider, readers, or OTLP transport.
-Closing the adapter unregisters only its observable callbacks. The application
-must close the adapter before shutting down its provider.
+The Java SDK has one combined connection pool snapshot per node. Its deferred
+APIs use Java 21 virtual threads and the same socket pools; there is no legacy
+async event-loop connection stack. Therefore SDK metrics:
 
-## Configuration ownership
+- do not carry `conn_type`;
+- do not emit async-pool metrics;
+- do not emit event-loop process or queue metrics;
+- do not emit the legacy delay-queue metric;
+- omit unsupported instruments instead of exporting zero.
 
-Configure these settings on the customer-owned OTel objects:
+The SDK exporter preserves the validation and node connection-failure splits,
+client/server timeout splits, record-too-big and device-overload counters,
+active and departed nodes, usage counters, and cluster/namespace/connection
+latency scopes provided by the SDK contract.
 
-- OTLP endpoint and protocol
-- Headers and credentials
-- TLS/mTLS and proxy
-- Compression, timeout, retry, and reader interval
-- Resource and service attributes
-- Metric temporality
+The SDK contract currently contains a `transaction` usage field, but the
+authoritative v1 `aerospike_client_*` table does not assign it a public export
+name. It remains unexported until that table promotes a name. The same table
+currently lacks a public name for the SDK snapshot's active-node total, so that
+field is retained but not emitted rather than being assigned an invented name.
 
-The adapter has no exporter YAML and does not watch credential or certificate
-files. Aerospike client collection settings remain on `MetricsPolicy`, including
-the export interval, operational and usage flags, sampler, latency shape,
-application labels, and `app_id`.
+## Latency limitation
 
-## Collection and final disable behavior
+The adapters retain latency bucket counts plus sum, count, minimum, and maximum.
+The current generic OTel-to-Prometheus reader exposes the existing cumulative
+bucket-counter series. It does not expose a native Prometheus histogram family
+with `_bucket`, `_sum`, and `_count`; consequently `histogram_quantile()` is not
+supported for these Aerospike latency series yet.
 
-`export(snapshot)` retains the latest immutable snapshot for each `client_id`.
-OTel observable callbacks read that registry when the customer SDK collects.
-No backend network call occurs during ordinary Aerospike snapshot updates.
+## Build
 
-For a final snapshot with `metricsEnabled=false`, the adapter retains the final
-values without forcing an OTel collection. The values remain observable until
-the client is re-enabled and supplies a newer snapshot, or the adapter closes.
-No null or fabricated zero observation is emitted to signal disable.
-
-This retained-value behavior is temporary while final disabled-snapshot
-lifecycle and optional flushing are reviewed. OTLP retry, timeout, failure
-detection, and transport logging remain the responsibility of the
-customer-owned OTel pipeline.
-
-## Metric scope
-
-The adapter follows the current metrics tech specifications:
-
-- Tier 0 cluster, event-loop, and sync/async connection-pool metrics.
-- Operational cluster, node, namespace, CM-8 failure, and timeout-split metrics.
-- Independent usage counters.
-- Separate latency bucket instruments for:
-  - successful whole calls at cluster scope
-  - successful RPC/sub-batches at node and namespace scope
-  - successful connection opens at node scope
-- Final `nodes_departed` objects when supplied by the client.
-
-Deferred CM-28/CM-29 instruments and unimplemented latency summary values are
-not exported.
-
-## Grafana example
-
-The example flow is:
-
-```text
-Java application
-  → OTLP
-  → OpenTelemetry Collector
-  → Prometheus or Mimir
-  → Grafana
-```
-
-With an Aerospike server available on `localhost:3000`:
+All commands require Java 21.
 
 ```bash
-./examples/run.sh
-```
+# Legacy family only
+mvn -f client-java-exporter/pom.xml verify
 
-Environment variables include `AEROSPIKE_HOST`, `AEROSPIKE_PORT`,
-`AEROSPIKE_NAMESPACE`, authentication/TLS settings, and
-`OTEL_EXPORTER_OTLP_ENDPOINT`.
+# SDK family only
+mvn -f client-java-sdk-exporter/pom.xml verify
 
-The stack exposes:
-
-- Collector Prometheus endpoint: `http://localhost:9464/metrics`
-- Prometheus: `http://localhost:9091`
-- Grafana: `http://localhost:3004/d/aerospike-client-metrics-example`
-
-## Build and test
-
-The project requires Java 21.
-
-```bash
+# Both independent families
 mvn verify
 ```
 
-Integration tests are tagged and disabled by default:
+Integration tests are opt-in:
 
 ```bash
-mvn -Pintegration-tests -pl otel -am verify
+mvn -f client-java-exporter/pom.xml -Pintegration-tests verify
+mvn -f client-java-sdk-exporter/pom.xml -Pintegration-tests verify
 ```
 
-They use `AEROSPIKE_HOST`, `AEROSPIKE_PORT`, `AEROSPIKE_NAMESPACE`,
-`AEROSPIKE_USER`, `AEROSPIKE_PASSWORD`, `AEROSPIKE_AUTH_MODE`, and
-`AEROSPIKE_TLS_ENABLED`.
+Tests that use a live cluster read `AEROSPIKE_HOST`, `AEROSPIKE_PORT`,
+`AEROSPIKE_NAMESPACE`, and authentication/TLS environment settings. HTTP,
+registry, converter, and TLS/mTLS integration tests are independent of a live
+Aerospike cluster.
 
-## Current client dependency
+Each family documents its example commands under its `examples` directory.
 
-The exporter is developed against the local Java-client snapshot work. Two
-companion client issues must be resolved there:
+## Version and release lines
 
-- `MetricsSnapshotFactory` currently hardcodes `metricsEnabled=true`; it must
-  copy the actual cluster state so the final disable snapshot is detectable.
-- `LatencyBuckets` currently converts elapsed time to milliseconds even when a
-  snapshot advertises microseconds; collection must become unit-aware or reject
-  microseconds.
-- The current cluster latency fields are assembled from namespace/RPC buckets,
-  not measured around the complete public call. The client must populate them
-  with whole-call timings that include retries, backoff, and pool waits.
+The JDK 21 legacy and Java SDK families are released independently. A change to
+one family does not require releasing the other. Release automation must select
+the family POM and `VERSION` file, build only that reactor, and publish only
+that family's three production artifacts.
 
-The exporter repository does not modify the client implementation.
+JDK 8 is a separate release line maintained on `OM-386` / `stage-jdk8`. Its
+future artifact IDs are:
+
+- `aerospike-client-jdk8-metrics-common`
+- `aerospike-client-jdk8-metrics-otel`
+- `aerospike-client-jdk8-metrics-prometheus`
+
+JDK 8 restructuring, CI/CD, shared workflows, and performance-lab changes are
+outside this branch. CI/CD will be adapted later on `OM-366`; performance tests
+belong in `aerospike-client-telemetry-perf`.
+
+## Compatibility source
+
+The SDK family is developed against
+`aerospike-client-java-sdk` `stage` commit
+`341d49813b61278ebb97480a095ccd30e791bb21`.
+Do not claim compatibility with other client or OTel versions until they are
+tested and added to the family compatibility matrix.

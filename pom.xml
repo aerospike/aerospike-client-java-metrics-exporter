@@ -4,16 +4,20 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <!-- Builds the modules together. Not a parent and never published: otel/pom.xml stands alone. -->
   <groupId>com.aerospike</groupId>
-  <artifactId>aerospike-client-java-telemetry-exporter-build</artifactId>
-  <version>0.0.1-SNAPSHOT</version>
+  <artifactId>aerospike-client-metrics-exporters-reactor</artifactId>
+  <version>1</version>
   <packaging>pom</packaging>
 
-  <name>Aerospike Java Client Telemetry Exporter (build)</name>
+  <name>Aerospike Java Client Metrics Exporters Reactor</name>
+  <description>Non-publishable reactor for independent Java client exporter families.</description>
 
   <modules>
-    <module>otel</module>
-    <module>examples</module>
+    <module>client-java-exporter</module>
+    <module>client-java-sdk-exporter</module>
   </modules>
+
+  <properties>
+    <maven.deploy.skip>true</maven.deploy.skip>
+  </properties>
 </project>
