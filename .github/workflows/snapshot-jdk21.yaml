@@ -1,0 +1,151 @@
+name: Snapshot (JDK 21 exporter)
+
+# Client-style snapshots are immutable: BASE-SNAPSHOT_<full commit SHA>. They
+# are internal, bundled, promoted to DEV, and never advance beyond DEV here.
+on:
+  push:
+    branches: [stage]
+    paths:
+      - client-java-exporter/**
+      - pom.xml
+      - .github/scripts/build-artifacts.sh
+      - .github/workflows/snapshot-jdk21.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-jdk21-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # TODO(client metrics release): remove this immutable source pin after an
+  # official aerospike-client-jdk21 release contains the metrics API.
+  CLIENT_REF: d1105aaed81e3c82a7bd5cb0f0fb4f352cd576c0
+
+jobs:
+  metadata:
+    name: Snapshot metadata
+    if: vars.JFROG_PROJECT != '' && vars.JFROG_OIDC_PROVIDER != '' && vars.JFROG_OIDC_AUDIENCE != ''
+    runs-on: ubuntu-24.04
+    outputs:
+      base-version: ${{ steps.version.outputs.base-version }}
+      client-ref: ${{ steps.version.outputs.client-ref }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Compute immutable snapshot version
+        id: version
+        run: |
+          if [[ -n "${CLIENT_REF}" ]]; then
+            echo "::error::JDK 21 snapshot publication is blocked while the exporter depends on source-only client commit ${CLIENT_REF}."
+            echo "::error::Publish the matching client coordinate first, then update the family POM and clear CLIENT_REF."
+            exit 1
+          fi
+          base=$(tr -d '[:space:]' < client-java-exporter/VERSION)
+          base=${base%-SNAPSHOT}
+          version="${base}-SNAPSHOT_${GITHUB_SHA}"
+          echo "base-version=${base}" >> "${GITHUB_OUTPUT}"
+          echo "client-ref=${CLIENT_REF}" >> "${GITHUB_OUTPUT}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+  test:
+    name: Test JDK 21 exporter
+    needs: metadata
+    runs-on: ubuntu-24.04
+    services:
+      aerospike:
+        image: aerospike/aerospike-server:8.2.0.0
+        ports:
+          - 3000:3000
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Set up Java
+        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: client-java-exporter/pom.xml
+      - name: Install pinned client
+        uses: ./.github/actions/install-client
+        with:
+          repository: aerospike-client-java
+          ref: ${{ env.CLIENT_REF }}
+          artifact-id: aerospike-client-jdk21
+          family-directory: client-java-exporter
+          version-property: aerospike.client.version
+          api-class: com/aerospike/client/metrics/IMetricsExporter.class
+      - name: Wait for Aerospike
+        run: timeout 60 bash -c 'until (echo > /dev/tcp/localhost/3000) 2>/dev/null; do sleep 1; done'
+      - name: Clean verification
+        run: mvn -B -ntp -f client-java-exporter/pom.xml -Pintegration-tests clean verify
+
+  publish:
+    name: Build, sign, and upload
+    needs: [metadata, test]
+    permissions:
+      contents: read
+      id-token: write
+    uses: aerospike/shared-workflows/.github/workflows/reusable_artifacts-cicd.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+    with:
+      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+      jf-project: ${{ vars.JFROG_PROJECT }}
+      jf-build-name: aerospike-client-jdk21-telemetry-exporter
+      oidc-provider-name: ${{ vars.JFROG_OIDC_PROVIDER }}
+      oidc-audience: ${{ vars.JFROG_OIDC_AUDIENCE }}
+      version: ${{ needs.metadata.outputs.version }}
+      build-type: snapshot
+      internal: true
+      gh-source-ref: ${{ github.sha }}
+      gh-artifact-directory: dist
+      build-script-path: .github/scripts/build-artifacts.sh
+      build-env: FAMILY=client-java-exporter;BASE_VERSION=${{ needs.metadata.outputs.base-version }};SOURCE_SHA=${{ github.sha }};BUILD_TYPE=snapshot;CLIENT_REF=${{ needs.metadata.outputs.client-ref }}
+      setup-java: true
+      java-version: "21"
+      jar-group-id: com.aerospike
+    secrets:
+      gpg-private-key: ${{ secrets.GPG_SECRET_KEY }}
+      gpg-public-key: ${{ secrets.GPG_PUBLIC_KEY }}
+      gpg-key-pass: ${{ secrets.GPG_PASS }}
+
+  release-bundle:
+    name: Create DEV snapshot bundle
+    needs: [metadata, publish]
+    permissions:
+      contents: read
+      id-token: write
+    uses: aerospike/shared-workflows/.github/workflows/reusable_create-release-bundle.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+    with:
+      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+      jf-project: ${{ vars.JFROG_PROJECT }}
+      jf-bundle-name: aerospike-client-jdk21-telemetry-exporter
+      jf-build-names: ${{ needs.publish.outputs.jf-build-name }}:${{ needs.publish.outputs.jf-build-id }}
+      version: ${{ needs.metadata.outputs.version }}
+      gh-bundle-metadata-artifact-name: bundle-metadata
+      oidc-provider-name: ${{ vars.JFROG_OIDC_PROVIDER }}
+      oidc-audience: ${{ vars.JFROG_OIDC_AUDIENCE }}
+
+  promote-dev:
+    name: Promote snapshot to DEV
+    needs: [metadata, release-bundle]
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    uses: aerospike/shared-workflows/.github/workflows/reusable_promote-release-bundle.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+    with:
+      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+      jf-project: ${{ vars.JFROG_PROJECT }}
+      jf-bundle-name: aerospike-client-jdk21-telemetry-exporter
+      version: ${{ needs.release-bundle.outputs.bundle-version }}
+      target-stage: DEV
+      oidc-provider-name: ${{ vars.JFROG_OIDC_PROVIDER }}
+      oidc-audience: ${{ vars.JFROG_OIDC_AUDIENCE }}
